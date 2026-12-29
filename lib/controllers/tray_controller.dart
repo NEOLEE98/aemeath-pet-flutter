@@ -161,6 +161,7 @@ class TrayController {
         onPressed: () async {
           await controller
               .setLaunchAtStartup(!controller.value.launchAtStartup);
+          await notifySettingsWindowIfOpen(controller.value.toMap());
         },
       );
       menu.addSeparator();

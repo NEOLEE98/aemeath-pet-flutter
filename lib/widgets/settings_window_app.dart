@@ -11,9 +11,14 @@ import '../services/update_prompt.dart';
 import 'settings_page.dart';
 
 class SettingsWindowApp extends StatefulWidget {
-  const SettingsWindowApp({super.key, required this.controller});
+  const SettingsWindowApp({
+    super.key,
+    required this.controller,
+    this.focusTick,
+  });
 
   final SettingsController controller;
+  final ValueNotifier<int>? focusTick;
 
   @override
   State<SettingsWindowApp> createState() => _SettingsWindowAppState();
@@ -23,11 +28,14 @@ class _SettingsWindowAppState extends State<SettingsWindowApp> {
   Timer? _notifyTimer;
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   bool _isShowingUpdatePrompt = false;
+  AppSettings? _lastSyncedSettings;
 
   @override
   void initState() {
     super.initState();
+    _lastSyncedSettings = widget.controller.value;
     widget.controller.addListener(_onSettingsChanged);
+    widget.focusTick?.addListener(_onWindowFocused);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _consumePendingUpdate();
     });
@@ -36,8 +44,13 @@ class _SettingsWindowAppState extends State<SettingsWindowApp> {
   @override
   void dispose() {
     widget.controller.removeListener(_onSettingsChanged);
+    widget.focusTick?.removeListener(_onWindowFocused);
     _notifyTimer?.cancel();
     super.dispose();
+  }
+
+  void _onWindowFocused() {
+    _consumePendingUpdate();
   }
 
   Future<void> _consumePendingUpdate() async {
@@ -68,11 +81,19 @@ class _SettingsWindowAppState extends State<SettingsWindowApp> {
   }
 
   void _onSettingsChanged() {
+    final current = widget.controller.value;
+    if (current == _lastSyncedSettings) {
+      return;
+    }
     _notifyTimer?.cancel();
     _notifyTimer = Timer(const Duration(milliseconds: 200), () async {
       try {
-        final current = widget.controller.value;
-        await invokeMainWindow('applySettings', current.toMap());
+        final latest = widget.controller.value;
+        if (latest == _lastSyncedSettings) {
+          return;
+        }
+        _lastSyncedSettings = latest;
+        await invokeMainWindow('applySettings', latest.toMap());
       } catch (_) {}
     });
   }

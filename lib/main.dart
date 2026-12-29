@@ -14,6 +14,7 @@ import 'models/app_settings.dart';
 import 'platform/android_overlay_launcher.dart';
 import 'platform/desktop_startup.dart';
 import 'platform/desktop_window_service.dart';
+import 'platform/windows_settings_ipc.dart';
 import 'controllers/tray_controller.dart';
 import 'services/desktop_update_notice.dart';
 import 'services/update_checker.dart';
@@ -24,6 +25,7 @@ import 'models/window_args.dart';
 
 final SettingsController settingsController = SettingsController();
 final ValueNotifier<bool> trayMenuOpenNotifier = ValueNotifier<bool>(false);
+final ValueNotifier<int> settingsWindowFocusTick = ValueNotifier<int>(0);
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main(List<String> args) async {
@@ -33,16 +35,26 @@ Future<void> main(List<String> args) async {
 
   final windowId = _parseWindowId(args);
   final windowArgs = _parseWindowArgs(args, windowId);
+  final windowsIpcConfig = WindowsIpcLaunchConfig.fromArgs(args);
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
     await initializeDesktopWindow(
       windowId: windowId,
       windowArgs: windowArgs,
       settingsController: settingsController,
+      windowsIpcConfig: windowsIpcConfig,
+      onSettingsWindowFocused: () {
+        settingsWindowFocusTick.value += 1;
+      },
     );
   }
 
   if (windowArgs.type == WindowArgs.typeSettings) {
-    runApp(SettingsWindowApp(controller: settingsController));
+    runApp(
+      SettingsWindowApp(
+        controller: settingsController,
+        focusTick: settingsWindowFocusTick,
+      ),
+    );
   } else {
     runApp(const AemeathPetApp());
   }
@@ -62,6 +74,9 @@ int _parseWindowId(List<String> args) =>
     args.isEmpty ? 0 : int.tryParse(args.first) ?? 0;
 
 WindowArgs _parseWindowArgs(List<String> args, int windowId) {
+  if (args.contains(kWindowsSettingsFlag)) {
+    return WindowArgs.settings;
+  }
   if (windowId > 0 && args.length > 1) {
     return WindowArgs.fromJsonString(args[1]);
   }

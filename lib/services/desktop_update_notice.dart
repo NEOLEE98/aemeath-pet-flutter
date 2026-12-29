@@ -19,6 +19,7 @@ class DesktopUpdateNoticeStore {
 
   static Future<UpdateCheckResult?> peek() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
     final raw = prefs.getString(_key);
     if (raw == null || raw.isEmpty) {
       return null;

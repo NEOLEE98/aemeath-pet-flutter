@@ -1,6 +1,14 @@
+import 'dart:io';
+
 import 'package:multi_window_manager/multi_window_manager.dart';
 
 import '../models/window_args.dart';
+import 'windows_settings_ipc.dart';
+
+final WindowsMainSettingsHost windowsMainSettingsHost =
+    WindowsMainSettingsHost();
+final WindowsSettingsChildClient windowsSettingsChildClient =
+    WindowsSettingsChildClient();
 
 Future<MultiWindowManager?> findDesktopWindow(String type) async {
   final current = MultiWindowManager.current;
@@ -22,7 +30,12 @@ Future<MultiWindowManager?> findDesktopWindow(String type) async {
   return null;
 }
 
-Future<MultiWindowManager> openOrFocusSettingsWindow() async {
+Future<void> openOrFocusSettingsWindow() async {
+  if (Platform.isWindows) {
+    await windowsMainSettingsHost.openOrFocusSettings();
+    return;
+  }
+
   var window = await findDesktopWindow(WindowArgs.typeSettings);
   final created = window == null;
   window ??= await MultiWindowManager.createWindow([
@@ -35,16 +48,32 @@ Future<MultiWindowManager> openOrFocusSettingsWindow() async {
     await window.show();
     await window.focus();
   }
-  return window;
 }
 
 Future<dynamic> invokeMainWindow(
   String method, [
   dynamic arguments,
 ]) {
+  if (Platform.isWindows && windowsSettingsChildClient.isConnected) {
+    return windowsSettingsChildClient.sendToMain(method, arguments);
+  }
   return MultiWindowManager.current.invokeMethodToWindow(
     0,
     method,
     arguments,
   );
+}
+
+Future<void> notifySettingsWindowIfOpen(Map<String, dynamic> settingsMap) async {
+  if (!Platform.isWindows) {
+    return;
+  }
+  await windowsMainSettingsHost.notifySettingsWindow(settingsMap);
+}
+
+Future<void> shutdownWindowsSettingsHost() async {
+  if (!Platform.isWindows) {
+    return;
+  }
+  await windowsMainSettingsHost.closeAll();
 }
