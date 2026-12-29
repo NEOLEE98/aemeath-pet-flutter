@@ -66,7 +66,9 @@ Future<void> _configurePetWindow(SettingsController settingsController) async {
         .setMaximumSize(Size(windowSize, windowSize));
     await MultiWindowManager.current.setHasShadow(false);
     await MultiWindowManager.current.setOpacity(1);
-    await MultiWindowManager.current.setVisibleOnAllWorkspaces(true);
+    if (Platform.isMacOS) {
+      await MultiWindowManager.current.setVisibleOnAllWorkspaces(true);
+    }
     await MultiWindowManager.current.setAlwaysOnTop(true);
     await MultiWindowManager.current.setBackgroundColor(Colors.transparent);
     await MultiWindowManager.current
@@ -101,7 +103,9 @@ Future<void> _configureSettingsWindow(
     await MultiWindowManager.current.setMaximumSize(maxSize);
     await MultiWindowManager.current.setHasShadow(true);
     await MultiWindowManager.current.setAlwaysOnTop(false);
-    await MultiWindowManager.current.setVisibleOnAllWorkspaces(false);
+    if (Platform.isMacOS) {
+      await MultiWindowManager.current.setVisibleOnAllWorkspaces(false);
+    }
     await MultiWindowManager.current.setBackgroundColor(
       const Color(0xFFF5F3EF),
     );

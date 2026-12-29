@@ -24,14 +24,17 @@ Future<MultiWindowManager?> findDesktopWindow(String type) async {
 
 Future<MultiWindowManager> openOrFocusSettingsWindow() async {
   var window = await findDesktopWindow(WindowArgs.typeSettings);
+  final created = window == null;
   window ??= await MultiWindowManager.createWindow([
     WindowArgs.settings.toJsonString(),
   ]);
   if (window == null) {
     throw StateError('Unable to create the settings window.');
   }
-  await window.show();
-  await window.focus();
+  if (!created) {
+    await window.show();
+    await window.focus();
+  }
   return window;
 }
 
