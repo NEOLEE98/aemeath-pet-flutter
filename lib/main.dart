@@ -23,6 +23,7 @@ import 'widgets/settings_window_app.dart';
 import 'models/window_args.dart';
 
 final SettingsController settingsController = SettingsController();
+final ValueNotifier<bool> trayMenuOpenNotifier = ValueNotifier<bool>(false);
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main(List<String> args) async {
@@ -85,6 +86,9 @@ class _AemeathPetAppState extends State<AemeathPetApp> {
       _trayController = TrayController(
         controller: settingsController,
         onOpenSettings: _openSettings,
+        onMenuVisibilityChanged: (isOpen) {
+          trayMenuOpenNotifier.value = isOpen;
+        },
       );
       _trayController!.init();
       settingsController.addListener(_refreshTray);
@@ -253,6 +257,7 @@ class _PetStageState extends State<PetStage> {
     }
     lastSettings = settings;
     widget.controller.addListener(_onSettingsChanged);
+    trayMenuOpenNotifier.addListener(_onTrayMenuVisibilityChanged);
   }
 
   @override
@@ -263,7 +268,14 @@ class _PetStageState extends State<PetStage> {
     overlaySubscription?.cancel();
     overlayPosTimer?.cancel();
     widget.controller.removeListener(_onSettingsChanged);
+    trayMenuOpenNotifier.removeListener(_onTrayMenuVisibilityChanged);
     super.dispose();
+  }
+
+  void _onTrayMenuVisibilityChanged() {
+    if (trayMenuOpenNotifier.value) {
+      _stopRoam();
+    }
   }
 
   void _startOverlayListener() {
@@ -373,7 +385,7 @@ class _PetStageState extends State<PetStage> {
 
     roamTimer?.cancel();
     roamTimer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (isDragging || isMoving) return;
+      if (isDragging || isMoving || trayMenuOpenNotifier.value) return;
       if (Platform.isWindows || Platform.isMacOS) {
         _roamDesktop();
       } else if (Platform.isAndroid && isOverlayApp) {
@@ -611,7 +623,12 @@ class _PetStageState extends State<PetStage> {
 
     for (var tick = 1; tick <= steps; tick += 1) {
       await Future<void>.delayed(frame);
-      if (!mounted || isDragging || generation != _moveGeneration) return;
+      if (!mounted ||
+          isDragging ||
+          trayMenuOpenNotifier.value ||
+          generation != _moveGeneration) {
+        return;
+      }
       final t = tick / steps;
       final eased = Curves.easeInOut.transform(t);
       final position = Offset(

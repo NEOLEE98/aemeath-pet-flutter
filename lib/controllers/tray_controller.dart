@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueChanged;
 import 'package:flutter/widgets.dart' show VoidCallback, WidgetsBinding;
 import 'package:multi_window_manager/multi_window_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -14,23 +15,32 @@ class TrayController {
   TrayController({
     required this.controller,
     required this.onOpenSettings,
+    this.onMenuVisibilityChanged,
   });
 
   final SettingsController controller;
   final VoidCallback onOpenSettings;
+  final ValueChanged<bool>? onMenuVisibilityChanged;
   TrayIcon? _trayIcon;
   Image? _icon;
   Menu? _menu;
-  List<MenuItem> _menuItems = const [];
+  ListenerId? _menuListenerId;
+  List<(MenuItem, ListenerId)> _menuItems = const [];
   ListenerId? _trayListenerId;
   bool? _windowShownOverride;
+  bool _isMenuOpen = false;
+  bool _pendingRefresh = false;
   bool _disposed = false;
 
   Future<void> init() async {
     final trayIcon = TrayIcon.create();
     if (trayIcon == null) return;
     _trayIcon = trayIcon;
-    trayIcon.setContextMenuTrigger(ContextMenuTrigger.clicked);
+    trayIcon.setContextMenuTrigger(
+      Platform.isWindows
+          ? ContextMenuTrigger.rightClicked
+          : ContextMenuTrigger.clicked,
+    );
     _trayListenerId = trayIcon.addListener(_onTrayIconEvent);
 
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
@@ -44,13 +54,18 @@ class TrayController {
 
   void dispose() {
     _disposed = true;
+    if (_isMenuOpen) {
+      _isMenuOpen = false;
+      onMenuVisibilityChanged?.call(false);
+    }
     final listenerId = _trayListenerId;
     if (listenerId != null) {
       _trayIcon?.removeListener(listenerId);
       _trayListenerId = null;
     }
-    _disposeMenuLater(_menu, _menuItems);
+    _disposeMenuLater(_menu, _menuListenerId, _menuItems);
     _menu = null;
+    _menuListenerId = null;
     _menuItems = const [];
     _icon?.dispose();
     _icon = null;
@@ -61,6 +76,11 @@ class TrayController {
   Future<void> refresh() async {
     final trayIcon = _trayIcon;
     if (_disposed || trayIcon == null) return;
+    if (_isMenuOpen) {
+      _pendingRefresh = true;
+      return;
+    }
+    _pendingRefresh = false;
     try {
       final locale = effectiveAppLocale(
         languageCode: controller.value.languageCode,
@@ -77,7 +97,21 @@ class TrayController {
         return;
       }
 
-      final items = <MenuItem>[];
+      final menuListenerId = menu.addListener((event) {
+        if (_disposed) return;
+        if (event is MenuOpenedEvent) {
+          _isMenuOpen = true;
+          onMenuVisibilityChanged?.call(true);
+        } else if (event is MenuClosedEvent) {
+          _isMenuOpen = false;
+          onMenuVisibilityChanged?.call(false);
+          if (_pendingRefresh) {
+            unawaited(refresh());
+          }
+        }
+      });
+
+      final items = <(MenuItem, ListenerId)>[];
       void addItem({
         required String label,
         bool enabled = true,
@@ -86,13 +120,13 @@ class TrayController {
         final item = MenuItem.createWithLabelAndType(label, MenuItemType.normal);
         if (item == null) return;
         item.isEnabled = enabled;
-        item.addListener((event) {
+        final listenerId = item.addListener((event) {
           if (event is MenuItemClickedEvent) {
             unawaited(_handleMenuAction(onPressed));
           }
         });
         menu.addItem(item);
-        items.add(item);
+        items.add((item, listenerId));
       }
 
       addItem(
@@ -137,25 +171,28 @@ class TrayController {
         },
       );
 
-      if (_disposed) {
-        _disposeMenuLater(menu, items);
+      if (_disposed || _isMenuOpen) {
+        if (_isMenuOpen) {
+          _pendingRefresh = true;
+        }
+        _disposeMenuLater(menu, menuListenerId, items);
         return;
       }
       final previousMenu = _menu;
+      final previousMenuListenerId = _menuListenerId;
       final previousItems = _menuItems;
       trayIcon.setContextMenu(menu);
       _menu = menu;
+      _menuListenerId = menuListenerId;
       _menuItems = items;
-      _disposeMenuLater(previousMenu, previousItems);
+      _disposeMenuLater(previousMenu, previousMenuListenerId, previousItems);
     } catch (_) {
       // Avoid crashing if the menu is refreshed while closing.
     }
   }
 
   void _setIcon(TrayIcon trayIcon) {
-    final iconPath =
-        Platform.isWindows ? 'assets/aemeath.ico' : 'assets/tray_icon.png';
-    final icon = ImageAsset.fromAsset(iconPath);
+    final icon = ImageAsset.fromAsset('assets/tray_icon.png');
     if (icon == null) return;
     trayIcon.icon = icon;
     _icon?.dispose();
@@ -163,6 +200,12 @@ class TrayController {
   }
 
   void _onTrayIconEvent(TrayIconEvent event) {
+    if (Platform.isWindows) {
+      if (event is TrayIconClickedEvent) {
+        _trayIcon?.openContextMenu();
+      }
+      return;
+    }
     if (event is TrayIconRightClickedEvent) {
       _trayIcon?.openContextMenu();
     }
@@ -176,10 +219,18 @@ class TrayController {
     }
   }
 
-  void _disposeMenuLater(Menu? menu, List<MenuItem> items) {
+  void _disposeMenuLater(
+    Menu? menu,
+    ListenerId? menuListenerId,
+    List<(MenuItem, ListenerId)> items,
+  ) {
     if (menu == null && items.isEmpty) return;
     Timer.run(() {
-      for (final item in items) {
+      if (menu != null && menuListenerId != null) {
+        menu.removeListener(menuListenerId);
+      }
+      for (final (item, listenerId) in items) {
+        item.removeListener(listenerId);
         item.dispose();
       }
       menu?.dispose();
