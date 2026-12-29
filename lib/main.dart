@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:multi_window_manager/multi_window_manager.dart'
     hide screenRetriever;
-import 'package:screen_retriever/screen_retriever.dart';
+import 'package:screen_retriever/screen_retriever.dart' as screen_retriever;
 import 'l10n/app_localizations.dart';
 
 import 'l10n/locale_utils.dart';
@@ -354,14 +354,21 @@ class _PetStageState extends State<PetStage> {
 
   Future<void> _initRoamLoop() async {
     if (Platform.isWindows || Platform.isMacOS) {
-      final display = await screenRetriever.getPrimaryDisplay();
-      final size = display.visibleSize ?? display.size;
-      final origin = display.visiblePosition ?? const Offset(0, 0);
-      if (!mounted) return;
-      setState(() {
-        screenOrigin = Offset(origin.dx.toDouble(), origin.dy.toDouble());
-        screenSize = Size(size.width.toDouble(), size.height.toDouble());
-      });
+      final display = screen_retriever.DisplayManager.instance.getPrimary();
+      if (display != null) {
+        try {
+          final workArea = display.workArea.toRect();
+          final size = workArea.isEmpty ? display.size.toSize() : workArea.size;
+          final origin = workArea.isEmpty ? Offset.zero : workArea.topLeft;
+          if (!mounted) return;
+          setState(() {
+            screenOrigin = origin;
+            screenSize = size;
+          });
+        } finally {
+          display.dispose();
+        }
+      }
     }
 
     roamTimer?.cancel();

@@ -138,6 +138,8 @@ class AppSettings {
 class SettingsController extends ValueNotifier<AppSettings> {
   SettingsController() : super(AppSettings.defaults);
 
+  LaunchAtLogin? _launchAtLogin;
+
   static const _keyPetScale = 'petScale';
   static const _keyDesktopSpeed = 'desktopRoamSpeed';
   static const _keyMobileSpeed = 'mobileRoamSpeed';
@@ -187,12 +189,23 @@ class SettingsController extends ValueNotifier<AppSettings> {
 
   Future<void> setupLaunchAtStartup() async {
     if (!(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) return;
+    if (!LaunchAtLogin.isSupported()) return;
+
+    _launchAtLogin?.dispose();
+    _launchAtLogin = null;
+
+    if (Platform.isMacOS) {
+      _launchAtLogin = LaunchAtLogin.create();
+      return;
+    }
+
     final info = await PackageInfo.fromPlatform();
-    launchAtStartup.setup(
-      appName: info.appName,
-      appPath: Platform.resolvedExecutable,
-      packageName: info.packageName,
+    final launchAtLogin = LaunchAtLogin.createWithIdAndDisplayName(
+      info.appName,
+      info.appName,
     );
+    launchAtLogin?.setProgram(Platform.resolvedExecutable, const []);
+    _launchAtLogin = launchAtLogin;
   }
 
   Future<void> setPetScale(double scale) async {
@@ -237,15 +250,28 @@ class SettingsController extends ValueNotifier<AppSettings> {
 
   Future<void> setLaunchAtStartup(bool enabled) async {
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-      if (enabled) {
-        await launchAtStartup.enable();
-      } else {
-        await launchAtStartup.disable();
+      if (_launchAtLogin == null) {
+        await setupLaunchAtStartup();
+      }
+      final launchAtLogin = _launchAtLogin;
+      if (launchAtLogin != null) {
+        if (enabled) {
+          launchAtLogin.enable();
+        } else {
+          launchAtLogin.disable();
+        }
       }
     }
     value = value.copyWith(launchAtStartup: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyLaunchAtStartup, enabled);
+  }
+
+  @override
+  void dispose() {
+    _launchAtLogin?.dispose();
+    _launchAtLogin = null;
+    super.dispose();
   }
 
   Future<void> setLanguageCode(String code) async {

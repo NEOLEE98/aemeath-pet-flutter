@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/widgets.dart' show VoidCallback, WidgetsBinding;
 import 'package:multi_window_manager/multi_window_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
 
@@ -9,7 +10,7 @@ import '../l10n/locale_utils.dart';
 import '../models/app_settings.dart';
 import '../platform/desktop_window_service.dart';
 
-class TrayController with TrayListener {
+class TrayController {
   TrayController({
     required this.controller,
     required this.onOpenSettings,
@@ -17,26 +18,49 @@ class TrayController with TrayListener {
 
   final SettingsController controller;
   final VoidCallback onOpenSettings;
+  TrayIcon? _trayIcon;
+  Image? _icon;
+  Menu? _menu;
+  List<MenuItem> _menuItems = const [];
+  ListenerId? _trayListenerId;
   bool? _windowShownOverride;
   bool _disposed = false;
 
   Future<void> init() async {
-    trayManager.addListener(this);
+    final trayIcon = TrayIcon.create();
+    if (trayIcon == null) return;
+    _trayIcon = trayIcon;
+    trayIcon.setContextMenuTrigger(ContextMenuTrigger.clicked);
+    _trayListenerId = trayIcon.addListener(_onTrayIconEvent);
+
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
       _windowShownOverride = true;
     }
-    await _setIcon();
+    _setIcon(trayIcon);
     await refresh();
+    trayIcon.setVisible(true);
     Future.delayed(const Duration(milliseconds: 300), refresh);
   }
 
   void dispose() {
     _disposed = true;
-    trayManager.removeListener(this);
+    final listenerId = _trayListenerId;
+    if (listenerId != null) {
+      _trayIcon?.removeListener(listenerId);
+      _trayListenerId = null;
+    }
+    _disposeMenuLater(_menu, _menuItems);
+    _menu = null;
+    _menuItems = const [];
+    _icon?.dispose();
+    _icon = null;
+    _trayIcon?.dispose();
+    _trayIcon = null;
   }
 
   Future<void> refresh() async {
-    if (_disposed) return;
+    final trayIcon = _trayIcon;
+    if (_disposed || trayIcon == null) return;
     try {
       final locale = effectiveAppLocale(
         languageCode: controller.value.languageCode,
@@ -47,68 +71,119 @@ class TrayController with TrayListener {
       final isShown = await _getWindowShown();
       final showDisabled = isShown == true;
       final hideDisabled = isShown == false;
-      final menu = Menu(items: [
-        MenuItem(key: 'show', label: strings.trayShow, disabled: showDisabled),
-        MenuItem(key: 'hide', label: strings.trayHide, disabled: hideDisabled),
-        MenuItem.separator(),
-        MenuItem(key: 'settings', label: strings.traySettings),
-        MenuItem.separator(),
-        MenuItem(
-          key: 'autostart',
-          label: settings.launchAtStartup
-              ? strings.trayLaunchAtStartupOn
-              : strings.trayLaunchAtStartupOff,
-        ),
-        MenuItem.separator(),
-        MenuItem(key: 'quit', label: strings.trayQuit),
-      ]);
-      if (_disposed) return;
-      await trayManager.setContextMenu(menu);
+      final menu = Menu.create();
+      if (_disposed || menu == null) {
+        menu?.dispose();
+        return;
+      }
+
+      final items = <MenuItem>[];
+      void addItem({
+        required String label,
+        bool enabled = true,
+        required Future<void> Function() onPressed,
+      }) {
+        final item = MenuItem.createWithLabelAndType(label, MenuItemType.normal);
+        if (item == null) return;
+        item.isEnabled = enabled;
+        item.addListener((event) {
+          if (event is MenuItemClickedEvent) {
+            unawaited(_handleMenuAction(onPressed));
+          }
+        });
+        menu.addItem(item);
+        items.add(item);
+      }
+
+      addItem(
+        label: strings.trayShow,
+        enabled: !showDisabled,
+        onPressed: () async {
+          await _showWindow();
+          await refresh();
+        },
+      );
+      addItem(
+        label: strings.trayHide,
+        enabled: !hideDisabled,
+        onPressed: () async {
+          await _hideWindow();
+          await refresh();
+        },
+      );
+      menu.addSeparator();
+      addItem(
+        label: strings.traySettings,
+        onPressed: () async {
+          await _openSettingsWindow();
+          await refresh();
+        },
+      );
+      menu.addSeparator();
+      addItem(
+        label: settings.launchAtStartup
+            ? strings.trayLaunchAtStartupOn
+            : strings.trayLaunchAtStartupOff,
+        onPressed: () async {
+          await controller
+              .setLaunchAtStartup(!controller.value.launchAtStartup);
+        },
+      );
+      menu.addSeparator();
+      addItem(
+        label: strings.trayQuit,
+        onPressed: () async {
+          await MultiWindowManager.current.close();
+        },
+      );
+
+      if (_disposed) {
+        _disposeMenuLater(menu, items);
+        return;
+      }
+      final previousMenu = _menu;
+      final previousItems = _menuItems;
+      trayIcon.setContextMenu(menu);
+      _menu = menu;
+      _menuItems = items;
+      _disposeMenuLater(previousMenu, previousItems);
     } catch (_) {
       // Avoid crashing if the menu is refreshed while closing.
     }
   }
 
-  Future<void> _setIcon() async {
+  void _setIcon(TrayIcon trayIcon) {
     final iconPath =
         Platform.isWindows ? 'assets/aemeath.ico' : 'assets/tray_icon.png';
-    await trayManager.setIcon(iconPath);
+    final icon = ImageAsset.fromAsset(iconPath);
+    if (icon == null) return;
+    trayIcon.icon = icon;
+    _icon?.dispose();
+    _icon = icon;
   }
 
-  @override
-  void onTrayIconMouseDown() {
-    trayManager.popUpContextMenu();
+  void _onTrayIconEvent(TrayIconEvent event) {
+    if (event is TrayIconRightClickedEvent) {
+      _trayIcon?.openContextMenu();
+    }
   }
 
-  @override
-  void onTrayMenuItemClick(MenuItem menuItem) async {
+  Future<void> _handleMenuAction(Future<void> Function() action) async {
     try {
-      final key = menuItem.key;
-      if (key == null || key.isEmpty) return;
-      switch (key) {
-        case 'show':
-          await _showWindow();
-          await refresh();
-          break;
-        case 'hide':
-          await _hideWindow();
-          await refresh();
-          break;
-        case 'settings':
-          await _openSettingsWindow();
-          await refresh();
-          break;
-        case 'autostart':
-          await controller
-              .setLaunchAtStartup(!controller.value.launchAtStartup);
-          break;
-        case 'quit':
-          await MultiWindowManager.current.close();
-          break;
-      }
+      await action();
     } catch (_) {
       // Prevent tray click exceptions from terminating the app.
     }
+  }
+
+  void _disposeMenuLater(Menu? menu, List<MenuItem> items) {
+    if (menu == null && items.isEmpty) return;
+    Timer.run(() {
+      for (final item in items) {
+        item.dispose();
+      }
+      menu?.dispose();
+    });
   }
 
   Future<void> _openSettingsWindow() async {
